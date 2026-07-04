@@ -1,0 +1,10 @@
+{
+  "uid": "req_0001",
+  "model_identifier": "production-kubernetes-cluster",
+  "domain_context": "infrastructure",
+  "cost_basis": 1200,
+  "transaction_value": 6500,
+  "task_scope": "KUBERNETES|HIGH AVAILABILITY|NODE FAILURE|PRODUCTION",
+  "operational_indicators": "LATENCY|SERVICE UNAVAILABLE|CPU SATURATION",
+  "data_hora": "2026-07-01T20:30:00Z"
+}

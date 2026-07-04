@@ -1,0 +1,42 @@
+[
+  {
+    "id": "kb_001",
+    "title": "High value demands",
+    "category": "risk",
+    "type": "business_rule",
+    "priority": 100,
+    "content": "High-value demands should prioritize senior tier resources.",
+    "tags": [
+      "high_value",
+      "tier_3",
+      "critical"
+    ],
+    "active": true
+  },
+
+  {
+    "id": "kb_002",
+    "title": "Critical Infrastructure",
+    "category": "allocation",
+    "priority": 95,
+    "content": "Infrastructure failures should prioritize Infrastructure Engineers or Critical Incident Squads.",
+    "tags": [
+      "infrastructure",
+      "critical"
+    ],
+    "active": true
+  },
+
+  {
+    "id": "kb_003",
+    "title": "Automation Policy",
+    "category": "governance",
+    "priority": 80,
+    "content": "Bots must not receive critical or high-value demands.",
+    "tags": [
+      "bot",
+      "critical"
+    ],
+    "active": true
+  }
+]

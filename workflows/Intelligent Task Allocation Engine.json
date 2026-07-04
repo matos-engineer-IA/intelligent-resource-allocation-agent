@@ -1,0 +1,1077 @@
+{
+  "name": "Intelligent Task Allocation Engine",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "allocate",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -528,
+        0
+      ],
+      "id": "cf0bc95b-133e-49be-b5d2-ff9f067c588b",
+      "name": "Webhook",
+      "webhookId": "f5f101e8-13a2-4561-8f85-51055cfd995e"
+    },
+    {
+      "parameters": {
+        "collection": "resources",
+        "options": {},
+        "query": "{\n  \"status\": \"active\",\n  \"availability\": true\n}"
+      },
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1.3,
+      "position": [
+        560,
+        0
+      ],
+      "id": "7bbe33eb-0359-4d23-8e55-9e9eeaa2a158",
+      "name": "Find documents",
+      "credentials": {
+        "mongoDb": {
+          "id": "z6yKk41No0NY6o0G",
+          "name": "MongoDB account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "function generateId() {\n  return `alloc_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;\n}\n\nfunction safeNumber(value, fallback = 0) {\n  const number = Number(value);\n  return Number.isNaN(number) ? fallback : number;\n}\n\nfunction getResourceType(resource) {\n  return resource?.metadata?.resource_type || \"unknown\";\n}\n\nreturn items.map(item => {\n  const data = item.json;\n\n  const demand = data.demand || {};\n  const classification = data.task_classification || {};\n  const aiDecision = data.ai_decision || {};\n  const selectedResource = data.selected_resource || null;\n  const supervisor = data.supervisor_decision || null;\n  const critic = data.critic_decision || null;\n\n  let rating = safeNumber(aiDecision.rating, 0);\n  let autoApproved = rating >= 75;\n  let decisionSource = data.used_fallback ? \"fallback\" : \"ai+rag\";\n\n  const reviewReasons = [];\n\n  if (supervisor) {\n    decisionSource = `${decisionSource}+supervisor`;\n\n    reviewReasons.push({\n      layer: \"supervisor\",\n      action: supervisor.suggested_action,\n      reason: supervisor.reason\n    });\n\n    if (supervisor.suggested_action === \"manual_review\") {\n      autoApproved = false;\n    }\n\n    if (\n      supervisor.suggested_action === \"downgrade_rating\" ||\n      supervisor.suggested_action === \"approve\"\n    ) {\n      rating = Math.min(\n        rating,\n        safeNumber(supervisor.supervisor_rating, rating)\n      );\n      autoApproved = rating >= 75;\n    }\n  }\n\n  if (critic) {\n    decisionSource = `${decisionSource}+critic`;\n\n    reviewReasons.push({\n      layer: \"critic\",\n      action: critic.recommendation,\n      reason: critic.reason,\n      found_issues: critic.found_issues || []\n    });\n\n    if (critic.recommendation === \"manual_review\") {\n      autoApproved = false;\n    }\n\n    if (\n      critic.recommendation === \"downgrade_rating\" ||\n      critic.recommendation === \"approve\"\n    ) {\n      rating = Math.min(\n        rating,\n        safeNumber(critic.critic_rating, rating)\n      );\n      autoApproved = rating >= 75;\n    }\n  }\n\n  if (!data.ai_valid || !selectedResource) {\n    autoApproved = false;\n  }\n\n  const allocationId = generateId();\n  const decisionTimestamp = new Date().toISOString();\n\n  return {\n    json: {\n      allocation_id: allocationId,\n      decision_timestamp: decisionTimestamp,\n      workflow_version: data.workflow_version || \"1.0\",\n      decision_source: decisionSource,\n\n      uid: demand.uid,\n      model_identifier: demand.model_identifier,\n      domain_context: demand.domain_context,\n      task_complexity:\n        demand.task_complexity ||\n        classification.task_complexity ||\n        null,\n\n      resource_id: selectedResource ? selectedResource.id : aiDecision.resource_id || null,\n      resource_name: selectedResource ? selectedResource.name : aiDecision.resource_name || null,\n      resource_type: selectedResource ? getResourceType(selectedResource) : \"unknown\",\n\n      tier_level: selectedResource?.tier_level ?? null,\n      seniority: selectedResource?.seniority ?? null,\n      score_base: selectedResource?.score_base ?? null,\n      score_components: selectedResource?.score_components ?? null,\n\n      justification:\n        aiDecision.justification ||\n        \"A decisão não possui justificativa válida.\",\n\n      identified_risks: aiDecision.identified_risks || [],\n      alternatives: aiDecision.alternatives || [],\n\n      rating,\n      auto_approved: autoApproved,\n      requires_manual_review: !autoApproved,\n\n      review_reasons: reviewReasons,\n\n      supervisor: {\n        status: supervisor\n          ? supervisor.approved\n            ? \"approved\"\n            : \"rejected\"\n          : \"not_used\",\n        reason: supervisor?.reason || null,\n        suggested_action: supervisor?.suggested_action || null,\n        supervisor_rating: supervisor?.supervisor_rating ?? null\n      },\n\n      critic: {\n        status: critic\n          ? critic.critic_approved\n            ? \"approved\"\n            : \"rejected\"\n          : \"not_used\",\n        reason: critic?.reason || null,\n        recommendation: critic?.recommendation || null,\n        critic_rating: critic?.critic_rating ?? null,\n        found_issues: critic?.found_issues || []\n      }\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5872,
+        -16
+      ],
+      "id": "398791d7-d6d9-4b48-b1cb-33f8b98a367a",
+      "name": "13. Build Final Response"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        6624,
+        -16
+      ],
+      "id": "91912b78-3390-4b0c-b4ed-0490c531d2fa",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const requiredFields = [\n  \"uid\",\n  \"model_identifier\",\n  \"domain_context\",\n  \"cost_basis\",\n  \"transaction_value\",\n  \"task_scope\",\n  \"operational_indicators\",\n  \"data_hora\"\n];\n\nfunction normalizeText(value) {\n  return String(value || \"\")\n    .trim()\n    .replace(/\\s+/g, \" \");\n}\n\nfunction normalizeLower(value) {\n  return normalizeText(value).toLowerCase();\n}\n\nfunction normalizeUpper(value) {\n  return normalizeText(value).toUpperCase();\n}\n\nfunction splitPipe(value) {\n  return normalizeText(value)\n    .split(\"|\")\n    .map(item => item.trim())\n    .filter(Boolean);\n}\n\nreturn items.map(item => {\n  const body = item.json.body || item.json;\n  const errors = [];\n\n  const mappedBody = {\n    uid: body.uid || body.imei,\n    model_identifier: body.model_identifier || body.modelo,\n    domain_context: body.domain_context || body.marca,\n    cost_basis: body.cost_basis !== undefined ? body.cost_basis : body.preco_compra,\n    transaction_value: body.transaction_value !== undefined ? body.transaction_value : body.preco_venda,\n    task_scope: body.task_scope || body.pecas_trocar,\n    operational_indicators: body.operational_indicators || body.defeitos_apontados,\n    data_hora: body.data_hora\n  };\n\n  for (const field of requiredFields) {\n    if (\n      mappedBody[field] === undefined ||\n      mappedBody[field] === null ||\n      String(mappedBody[field]).trim() === \"\"\n    ) {\n      errors.push(`Campo obrigatório ausente ou vazio: ${field}`);\n    }\n  }\n\n  const costBasis = Number(mappedBody.cost_basis);\n  const transactionValue = Number(mappedBody.transaction_value);\n\n  if (Number.isNaN(costBasis) || costBasis < 0) {\n    errors.push(\"cost_basis deve ser um número válido maior ou igual a zero.\");\n  }\n\n  if (Number.isNaN(transactionValue) || transactionValue < 0) {\n    errors.push(\"transaction_value deve ser um número válido maior ou igual a zero.\");\n  }\n\n  const dataHora = new Date(mappedBody.data_hora);\n\n  if (String(dataHora) === \"Invalid Date\") {\n    errors.push(\"data_hora deve estar em formato de data válido.\");\n  }\n\n  if (errors.length > 0) {\n    return {\n      json: {\n        valid: false,\n        errors,\n        original_payload: body\n      }\n    };\n  }\n\n  const scopeDetails = splitPipe(mappedBody.task_scope);\n  const indicators = splitPipe(mappedBody.operational_indicators);\n\n  return {\n    json: {\n      valid: true,\n      errors: [],\n      original_payload: body,\n\n      demand: {\n        uid: normalizeText(mappedBody.uid),\n        model_identifier: normalizeText(mappedBody.model_identifier),\n        domain_context: normalizeText(mappedBody.domain_context),\n        domain_context_lower: normalizeLower(mappedBody.domain_context),\n        domain_context_upper: normalizeUpper(mappedBody.domain_context),\n        cost_basis: costBasis,\n        transaction_value: transactionValue,\n        scope_details: scopeDetails,\n        scope_details_upper: scopeDetails.map(item => item.toUpperCase()),\n        indicators,\n        indicators_upper: indicators.map(item => item.toUpperCase()),\n        data_hora: mappedBody.data_hora,\n        data_hora_iso: dataHora.toISOString(),\n        task_complexity: null\n      }\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -80,
+        0
+      ],
+      "id": "64e44602-e53b-4bde-9ab0-c4ec0c4da89f",
+      "name": "Validate & Normalize Input"
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-2.5-flash",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.1,
+      "position": [
+        3008,
+        128
+      ],
+      "id": "c85b8e27-d6b7-4eae-bdcb-9f34708d7692",
+      "name": "Google Gemini Chat Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "nMt8A8Watg2Gk1wK",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "return items.map(item => {\n  const data = item.json;\n\n  const demand = data.demand || {};\n  const classification = data.task_classification || {};\n  const eligibleResources = data.eligible_resources || [];\n  const ragContext = data.rag_context || [];\n  const decisionContext = data.decision_context || {};\n\n  const topCandidate = eligibleResources.length > 0\n    ? eligibleResources[0]\n    : null;\n\n  const agentPayload = {\n    task: \"Select the best eligible resource for this operational demand.\",\n\n    demand: {\n      uid: demand.uid,\n      model_identifier: demand.model_identifier,\n      domain_context: demand.domain_context,\n      task_complexity: demand.task_complexity,\n      transaction_value: demand.transaction_value,\n      scope_details: demand.scope_details || [],\n      indicators: demand.indicators || []\n    },\n\n    task_classification: {\n      task_complexity: classification.task_complexity,\n      reason: classification.reason,\n      source_field: classification.source_field\n    },\n\n    decision_context: decisionContext,\n\n    eligible_resources: eligibleResources.map(resource => ({\n      resource_id: resource.id,\n      resource_name: resource.name,\n\n      tier_level: resource.tier_level,\n      seniority: resource.seniority,\n      status: resource.status,\n      availability: resource.availability,\n\n      domain_expertise: resource.domain_expertise || [],\n      supported_task_complexities: resource.supported_task_complexities || [],\n      skills: resource.skills || [],\n      tags: resource.tags || [],\n      resource_type: resource.metadata?.resource_type || \"unknown\",\n\n      throughput_rate: resource.throughput_rate,\n      current_backlog: resource.current_backlog,\n      max_transaction_value: resource.max_transaction_value,\n\n      score_base: resource.score_base,\n      score_components: resource.score_components,\n      score_reason: resource.score_reason\n    })),\n\n    rag_context: ragContext.map(doc => ({\n      id: doc.id,\n      title: doc.title,\n      category: doc.category,\n      type: doc.type,\n      priority: doc.priority,\n      content: doc.content,\n      tags: doc.tags || []\n    })),\n\n    current_best_candidate_by_score: topCandidate\n      ? {\n          resource_id: topCandidate.id,\n          resource_name: topCandidate.name,\n          score_base: topCandidate.score_base,\n          tier_level: topCandidate.tier_level,\n          seniority: topCandidate.seniority,\n          resource_type: topCandidate.metadata?.resource_type || \"unknown\",\n          domain_expertise: topCandidate.domain_expertise || [],\n          supported_task_complexities: topCandidate.supported_task_complexities || []\n        }\n      : null,\n\n    output_contract: {\n      resource_id: \"string\",\n      resource_name: \"string\",\n      justification: \"string\",\n      rating: \"number from 0 to 100\",\n      identified_risks: [\"string\"],\n      alternatives: [\n        {\n          resource_id: \"string\",\n          resource_name: \"string\",\n          reason: \"string\"\n        }\n      ]\n    }\n  };\n\n  const prompt = `\nYou are an Operational Resource Allocation Agent.\n\nYour task is to select exactly one resource from the eligible_resources list.\n\nRules:\n- Select only resources present in eligible_resources.\n- Do not invent resource IDs or names.\n- Do not change the demand data.\n- Consider score_base, score_components, backlog, throughput, risk and RAG context.\n- Consider domain_expertise, supported_task_complexities, skills, tags and resource_type.\n- Prefer the highest score unless there is a clear operational reason not to.\n- Do not assign critical or high value demands to bots unless the RAG context explicitly supports it.\n- Return only valid JSON.\n- Do not use markdown.\n- Do not include any text before or after the JSON.\n\nData:\n${JSON.stringify(agentPayload, null, 2)}\n`.trim();\n\n  return {\n    json: {\n      ...data,\n\n      agent_input_context: {\n        uid: demand.uid,\n        domain_context: demand.domain_context,\n        task_complexity: demand.task_complexity,\n        eligible_count: eligibleResources.length,\n        rag_context_count: ragContext.length,\n        recommended_by_score: topCandidate\n          ? {\n              resource_id: topCandidate.id,\n              resource_name: topCandidate.name,\n              score_base: topCandidate.score_base,\n              resource_type: topCandidate.metadata?.resource_type || \"unknown\"\n            }\n          : null\n      },\n\n      ai_prompt_payload: prompt\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2704,
+        -16
+      ],
+      "id": "1f11deb3-9af3-4d72-941e-96c81853a40f",
+      "name": "Prepare Agent Input"
+    },
+    {
+      "parameters": {
+        "jsCode": "function cleanJsonBlock(text) {\n  if (typeof text !== \"string\") {\n    return text;\n  }\n\n  return text\n    .replace(/```json/gi, \"\")\n    .replace(/```/g, \"\")\n    .trim();\n}\n\nfunction safeParseJson(text) {\n  try {\n    return {\n      success: true,\n      data: JSON.parse(cleanJsonBlock(text)),\n      error: null\n    };\n  } catch (error) {\n    return {\n      success: false,\n      data: null,\n      error: error.message\n    };\n  }\n}\n\nfunction normalize(value) {\n  return String(value || \"\")\n    .trim()\n    .toLowerCase();\n}\n\nreturn items.map(item => {\n  const currentData = item.json;\n  const previousData = $(\"Prepare Agent Input\").first().json;\n\n  const rawOutput =\n    currentData.output ||\n    currentData.text ||\n    currentData.response ||\n    \"\";\n\n  const parsed = safeParseJson(rawOutput);\n\n  if (!parsed.success) {\n    return {\n      json: {\n        ...previousData,\n        ai_valid: false,\n        ai_raw_output: rawOutput,\n        ai_parse_error: parsed.error,\n        ai_decision: null,\n        selected_resource: null,\n        validation_errors: [\n          \"A resposta da IA não pôde ser convertida em JSON válido.\"\n        ],\n        used_fallback: true\n      }\n    };\n  }\n\n  const aiDecision = parsed.data;\n  const validationErrors = [];\n\n  if (!aiDecision.resource_id) {\n    validationErrors.push(\"Campo resource_id ausente.\");\n  }\n\n  if (!aiDecision.resource_name) {\n    validationErrors.push(\"Campo resource_name ausente.\");\n  }\n\n  if (!aiDecision.justification) {\n    validationErrors.push(\"Campo justification ausente.\");\n  }\n\n  if (\n    aiDecision.rating === undefined ||\n    aiDecision.rating === null ||\n    Number.isNaN(Number(aiDecision.rating))\n  ) {\n    validationErrors.push(\"Campo rating ausente ou inválido.\");\n  }\n\n  const rating = Number(aiDecision.rating);\n\n  if (!Number.isNaN(rating) && (rating < 0 || rating > 100)) {\n    validationErrors.push(\"Rating fora do intervalo 0-100.\");\n  }\n\n  if (\n    aiDecision.identified_risks !== undefined &&\n    !Array.isArray(aiDecision.identified_risks)\n  ) {\n    validationErrors.push(\"identified_risks deve ser um array.\");\n  }\n\n  if (\n    aiDecision.alternatives !== undefined &&\n    !Array.isArray(aiDecision.alternatives)\n  ) {\n    validationErrors.push(\"alternatives deve ser um array.\");\n  }\n\n  const eligibleResources = previousData.eligible_resources || [];\n\n  const selectedResource = eligibleResources.find(\n    resource => resource.id === aiDecision.resource_id\n  );\n\n  if (!selectedResource) {\n    validationErrors.push(\n      `Recurso ${aiDecision.resource_id} não está na lista de elegíveis.`\n    );\n  }\n\n  if (\n    selectedResource &&\n    normalize(selectedResource.name) !== normalize(aiDecision.resource_name)\n  ) {\n    validationErrors.push(\n      `resource_name não corresponde ao resource_id. Esperado: ${selectedResource.name}. Recebido: ${aiDecision.resource_name}.`\n    );\n  }\n\n  const aiValid = validationErrors.length === 0;\n\n  return {\n    json: {\n      ...previousData,\n\n      ai_raw_output: rawOutput,\n      ai_decision: aiDecision,\n      selected_resource: selectedResource || null,\n      ai_valid: aiValid,\n      validation_errors: validationErrors,\n      used_fallback: !aiValid\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3440,
+        -16
+      ],
+      "id": "b4561efb-d0e4-4e1a-8e37-2d167e2e47aa",
+      "name": "Validate AI Output"
+    },
+    {
+      "parameters": {
+        "content": "Estruturação de input",
+        "height": 400,
+        "width": 592
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -192,
+        -160
+      ],
+      "id": "8329790d-3f1c-4efe-b374-6f542d6ca67c",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "collection": "allocation_history",
+        "fields": "=",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1.3,
+      "position": [
+        6224,
+        -16
+      ],
+      "id": "6ac76cc1-9bff-4112-b248-62aeab20868e",
+      "name": "allocation_history",
+      "credentials": {
+        "mongoDb": {
+          "id": "z6yKk41No0NY6o0G",
+          "name": "MongoDB account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "collection": "knowledge_base",
+        "options": {
+          "limit": 8,
+          "sort": "{\n  \"priority\": -1\n}"
+        },
+        "query": "={{ JSON.stringify($json.rag_query) }}"
+      },
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1.3,
+      "position": [
+        2336,
+        -16
+      ],
+      "id": "76622d29-e601-4062-81c9-ad95f6202028",
+      "name": "Search Knowledge Base",
+      "credentials": {
+        "mongoDb": {
+          "id": "z6yKk41No0NY6o0G",
+          "name": "MongoDB account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const previousData = $(\"Build RAG Query\").first().json;\n\nconst ragContext = items.map(item => {\n  const doc = item.json;\n\n  return {\n    id: doc.id,\n    title: doc.title,\n    category: doc.category,\n    type: doc.type,\n    content: doc.content,\n    tags: doc.tags || []\n  };\n});\n\nreturn [\n  {\n    json: {\n      ...previousData,\n\n      rag_context: ragContext,\n      rag_context_count: ragContext.length,\n      rag_search_tags: previousData.rag_search_tags || [],\n      rag_query_used: previousData.rag_query || {}\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2528,
+        -16
+      ],
+      "id": "f46d9e0e-e5c2-45fe-9bba-dd006e87419e",
+      "name": "Merge RAG Context"
+    },
+    {
+      "parameters": {
+        "content": "Busca e filtro dos tecnicos",
+        "height": 400,
+        "width": 592,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        512,
+        -160
+      ],
+      "id": "33a4a98b-76e1-48fd-ab7b-e23462db5ab4",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "content": "RAG e Prompt do agente",
+        "height": 400,
+        "width": 800,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2064,
+        -160
+      ],
+      "id": "67f7627c-6103-40f2-95e3-cf390ec294e4",
+      "name": "Sticky Note2"
+    },
+    {
+      "parameters": {
+        "content": "Sem tecnico elegível",
+        "height": 400,
+        "width": 592,
+        "color": 3
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2352,
+        400
+      ],
+      "id": "f21e3e08-d5b5-4e89-a8ca-7b4e6a4980e8",
+      "name": "Sticky Note4"
+    },
+    {
+      "parameters": {
+        "jsCode": "function generateId() {\n  return `alloc_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;\n}\n\nfunction getNodeJson(nodeName) {\n  try {\n    return $(nodeName).first().json;\n  } catch (error) {\n    return null;\n  }\n}\n\nreturn items.map(item => {\n  const finalResponse = item.json;\n\n  const aiValidationData = getNodeJson(\"Validate AI Output\") || {};\n  const supervisorData =\n    getNodeJson(\"Validate Supervisor Output\") ||\n    getNodeJson(\"Supervisor Deterministic Review\") ||\n    {};\n  const criticData = getNodeJson(\"Validate Critic Output\") || {};\n\n  const baseData =\n    criticData.demand\n      ? criticData\n      : supervisorData.demand\n        ? supervisorData\n        : aiValidationData.demand\n          ? aiValidationData\n          : {};\n\n  const allocationId = finalResponse.allocation_id || generateId();\n  const createdAt =\n    finalResponse.decision_timestamp || new Date().toISOString();\n\n  return {\n    json: {\n      allocation_id: allocationId,\n\n      workflow_version: finalResponse.workflow_version || \"1.0\",\n      agent_version: baseData.agent_version || \"1.0\",\n      prompt_version: baseData.prompt_version || \"1.0\",\n      rag_version: baseData.rag_version || \"1.0\",\n      score_version: baseData.score_version || \"1.0\",\n\n      decision_source:\n        finalResponse.decision_source ||\n        \"ai+rag+supervisor+critic\",\n\n      created_at: createdAt,\n      decision_timestamp: createdAt,\n\n      original_payload: baseData.original_payload || null,\n\n      demand: baseData.demand || null,\n\n      task_classification: baseData.task_classification || null,\n\n      resources: baseData.resources || [],\n\n      eligible_resources: baseData.eligible_resources || [],\n\n      rejected_resources: baseData.rejected_resources || [],\n\n      eligibility_summary: baseData.eligibility_summary || null,\n\n      decision_context: baseData.decision_context || null,\n\n      rag_search_tags: baseData.rag_search_tags || [],\n\n      rag_query_used:\n        baseData.rag_query_used ||\n        baseData.rag_query ||\n        null,\n\n      rag_context: baseData.rag_context || [],\n\n      selected_resource:\n        aiValidationData.selected_resource ||\n        supervisorData.selected_resource ||\n        criticData.selected_resource ||\n        null,\n\n      ai_raw_output: aiValidationData.ai_raw_output || null,\n      ai_decision: aiValidationData.ai_decision || null,\n      ai_valid: aiValidationData.ai_valid ?? null,\n      ai_validation_errors: aiValidationData.validation_errors || [],\n      used_fallback: aiValidationData.used_fallback || false,\n\n      supervisor_raw_output: supervisorData.supervisor_raw_output || null,\n      supervisor_decision: supervisorData.supervisor_decision || null,\n      supervisor_valid: supervisorData.supervisor_valid ?? null,\n      supervisor_errors: supervisorData.supervisor_errors || [],\n\n      critic_raw_output: criticData.critic_raw_output || null,\n      critic_decision: criticData.critic_decision || null,\n      critic_valid: criticData.critic_valid ?? null,\n      critic_errors: criticData.critic_errors || [],\n\n      final_response: {\n        ...finalResponse\n      },\n\n      public_response: {\n        allocation_id: finalResponse.allocation_id,\n        decision_timestamp: finalResponse.decision_timestamp,\n        workflow_version: finalResponse.workflow_version,\n        decision_source: finalResponse.decision_source,\n\n        uid: finalResponse.uid,\n        model_identifier: finalResponse.model_identifier,\n        domain_context: finalResponse.domain_context,\n        task_complexity: finalResponse.task_complexity,\n\n        resource_id: finalResponse.resource_id,\n        resource_name: finalResponse.resource_name,\n        resource_type: finalResponse.resource_type,\n        tier_level: finalResponse.tier_level,\n        seniority: finalResponse.seniority,\n\n        score_base: finalResponse.score_base,\n        score_components: finalResponse.score_components,\n\n        justification: finalResponse.justification,\n        identified_risks: finalResponse.identified_risks || [],\n        alternatives: finalResponse.alternatives || [],\n\n        rating: finalResponse.rating,\n        auto_approved: finalResponse.auto_approved,\n        requires_manual_review: finalResponse.requires_manual_review,\n\n        review_reasons: finalResponse.review_reasons || []\n      }\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6048,
+        -16
+      ],
+      "id": "09b3fd12-d6fd-4c8e-a157-7d32c0094adc",
+      "name": "Prepare Allocation History"
+    },
+    {
+      "parameters": {
+        "jsCode": "const historyRecord = $(\"Prepare Allocation History\").first().json;\nconst publicResponse = historyRecord.public_response || {};\n\nreturn [\n  {\n    json: {\n      status: \"success\",\n\n      allocation_id: publicResponse.allocation_id,\n      decision_timestamp: publicResponse.decision_timestamp,\n      workflow_version: publicResponse.workflow_version,\n      decision_source: publicResponse.decision_source,\n\n      uid: publicResponse.uid,\n      model_identifier: publicResponse.model_identifier,\n      domain_context: publicResponse.domain_context,\n      task_complexity: publicResponse.task_complexity,\n\n      allocation: {\n        resource_id: publicResponse.resource_id,\n        resource_name: publicResponse.resource_name,\n        resource_type: publicResponse.resource_type,\n        tier_level: publicResponse.tier_level,\n        seniority: publicResponse.seniority,\n\n        score_base: publicResponse.score_base,\n        score_components: publicResponse.score_components,\n\n        justification: publicResponse.justification,\n        rating: publicResponse.rating,\n\n        auto_approved: publicResponse.auto_approved,\n        requires_manual_review: publicResponse.requires_manual_review\n      },\n\n      governance: {\n        identified_risks: publicResponse.identified_risks || [],\n        alternatives: publicResponse.alternatives || [],\n        review_reasons: publicResponse.review_reasons || []\n      }\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6400,
+        -16
+      ],
+      "id": "51c18522-aedf-42a1-bfaa-bdecaa7eaeb2",
+      "name": "Return Final Response"
+    },
+    {
+      "parameters": {
+        "jsCode": "function normalize(value) {\n  return String(value || \"\")\n    .trim()\n    .toLowerCase()\n    .normalize(\"NFD\")\n    .replace(/[\\u0300-\\u036f]/g, \"\");\n}\n\nreturn items.map(item => {\n  const data = item.json;\n  const demand = data.demand || {};\n\n  const tags = [];\n\n  const domain = normalize(demand.domain_context);\n  const complexity = normalize(demand.task_complexity);\n  const transactionValue = Number(demand.transaction_value || 0);\n\n  // Tags baseadas no domínio\n  if (domain.includes(\"critical\") || domain.includes(\"core\")) {\n    tags.push(\"critical_core\", \"high_priority\");\n  } else {\n    tags.push(\"standard_stack\");\n  }\n\n  // Tags baseadas na complexidade\n  if (complexity === \"standard\") {\n    tags.push(\"standard\");\n  }\n\n  if (complexity === \"medium\") {\n    tags.push(\"medium\");\n  }\n\n  if (complexity === \"critical\") {\n    tags.push(\"critical\");\n  }\n\n  // Tags baseadas no valor/risco\n  if (transactionValue <= 2000) {\n    tags.push(\"low_value\", \"tier_1\", \"under_2000\");\n  } else if (transactionValue <= 4000) {\n    tags.push(\"medium_value\", \"tier_2\", \"under_4000\");\n  } else {\n    tags.push(\"high_value\", \"tier_3\", \"senior_level\");\n  }\n\n  // Tags operacionais\n  tags.push(\n    \"financial_risk\",\n    \"resource_allocation\",\n    \"compound_score\",\n    \"business_rules\"\n  );\n\n  const uniqueTags = [...new Set(tags)];\n\n  return {\n    json: {\n      ...data,\n\n      rag_search_tags: uniqueTags,\n\n      rag_query: {\n        active: true,\n        $or: [\n          {\n            tags: {\n              $in: uniqueTags\n            }\n          },\n          {\n            category: {\n              $in: [\n                \"allocation\",\n                \"eligibility\",\n                \"allocation_example\",\n                \"risk\",\n                \"priority\",\n                \"business_rules\"\n              ]\n            }\n          }\n        ]\n      }\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2096,
+        -16
+      ],
+      "id": "d1851dd2-9a70-4a58-bb46-735bbb54e5e3",
+      "name": "Build RAG Query"
+    },
+    {
+      "parameters": {
+        "jsCode": "return items.map(item => {\n  const data = item.json;\n\n  const supervisorInput = {\n    task: \"Review the resource allocation decision before the final response.\",\n\n    demand: data.demand,\n\n    task_classification: data.task_classification,\n\n    selected_resource: data.selected_resource\n      ? {\n          id: data.selected_resource.id,\n          name: data.selected_resource.name,\n          tier_level: data.selected_resource.tier_level,\n          seniority: data.selected_resource.seniority,\n          resource_type: data.selected_resource.metadata?.resource_type || \"unknown\",\n          domain_expertise: data.selected_resource.domain_expertise || [],\n          supported_task_complexities: data.selected_resource.supported_task_complexities || [],\n          skills: data.selected_resource.skills || [],\n          tags: data.selected_resource.tags || [],\n          throughput_rate: data.selected_resource.throughput_rate,\n          current_backlog: data.selected_resource.current_backlog,\n          score_base: data.selected_resource.score_base,\n          score_components: data.selected_resource.score_components,\n          score_reason: data.selected_resource.score_reason\n        }\n      : null,\n\n    eligible_resources: (data.eligible_resources || []).map(resource => ({\n      id: resource.id,\n      name: resource.name,\n      tier_level: resource.tier_level,\n      seniority: resource.seniority,\n      resource_type: resource.metadata?.resource_type || \"unknown\",\n      domain_expertise: resource.domain_expertise || [],\n      supported_task_complexities: resource.supported_task_complexities || [],\n      skills: resource.skills || [],\n      tags: resource.tags || [],\n      throughput_rate: resource.throughput_rate,\n      current_backlog: resource.current_backlog,\n      score_base: resource.score_base,\n      score_components: resource.score_components\n    })),\n\n    rag_context: data.rag_context || [],\n\n    ai_decision: data.ai_decision,\n\n    technical_validation: {\n      ai_valid: data.ai_valid,\n      validation_errors: data.validation_errors || [],\n      used_fallback: data.used_fallback || false\n    },\n\n    review_criteria: [\n      \"Is the selected resource present in eligible_resources?\",\n      \"Does resource_name match resource_id?\",\n      \"Is the selected resource coherent with score_base?\",\n      \"Is the justification coherent with score, backlog, throughput and risk?\",\n      \"Does the decision respect the RAG context?\",\n      \"Is the rating coherent with the confidence of the decision?\",\n      \"Is there a clearly better alternative?\",\n      \"Is the resource_type appropriate for this demand?\",\n      \"Should the decision be manually reviewed?\"\n    ],\n\n    required_response_format: {\n      approved: \"boolean\",\n      supervisor_rating: \"number from 0 to 100\",\n      reason: \"string\",\n      suggested_action: \"approve | downgrade_rating | manual_review\"\n    }\n  };\n\n  const prompt = `\nYou are the Operational Supervisor Agent.\n\nReview the allocation decision below.\n\nImportant rules:\n- Do not invent resources.\n- Do not select resources outside eligible_resources.\n- Do not rewrite the whole allocation unless the decision is clearly invalid.\n- Validate whether the selected resource is safe, coherent and auditable.\n- Critical or high value demands should not be assigned to bots unless explicitly supported by RAG context.\n- Return only valid JSON.\n- Do not use markdown.\n- Do not include text before or after the JSON.\n\nData for review:\n${JSON.stringify(supervisorInput, null, 2)}\n`.trim();\n\n  return {\n    json: {\n      ...data,\n      supervisor_prompt: prompt\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3664,
+        -16
+      ],
+      "id": "5f262d09-db43-4bd8-a7f6-97539e129108",
+      "name": "Prepare Supervisor Input"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=={{ $json.supervisor_prompt }}",
+        "options": {
+          "systemMessage": "You are the Operational Supervisor Agent.\n\nYour function is to review the decision made by the main allocation agent.\n\nYou must verify whether the selected resource is eligible, coherent with the score, compatible with the operational context, aligned with RAG context and safe for automatic approval.\n\nA resource can be a human, AI agent, squad, queue or governance committee.\n\nRequired JSON output:\n\n{\n  \"approved\": true,\n  \"supervisor_rating\": 0,\n  \"reason\": \"string\",\n  \"suggested_action\": \"approve | downgrade_rating | manual_review\"\n}\n\nRules:\n- Return only valid JSON.\n- Do not use markdown.\n- Do not invent resources.\n- Do not select resources outside eligible_resources.\n- Use manual_review when the AI output is invalid, unsafe or inconsistent.\n- Use manual_review when a bot/AI agent is selected for a critical or high value demand without explicit RAG support.\n- Do not increase confidence beyond the original AI decision."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        4032,
+        -16
+      ],
+      "id": "b91a3e5f-5097-43e6-a5d4-1c65085e4839",
+      "name": "Supervisor Agent",
+      "retryOnFail": true,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "function cleanJsonBlock(text) {\n  return String(text || \"\")\n    .replace(/```json/gi, \"\")\n    .replace(/```/g, \"\")\n    .trim();\n}\n\nfunction safeParse(text) {\n  try {\n    return {\n      ok: true,\n      data: JSON.parse(cleanJsonBlock(text))\n    };\n  } catch (error) {\n    return {\n      ok: false,\n      error: error.message\n    };\n  }\n}\n\nreturn items.map(item => {\n  const current = item.json;\n  const previousData = $(\"Prepare Supervisor Input\").first().json;\n\n  const rawOutput = current.output || current.text || current.response || \"\";\n  const parsed = safeParse(rawOutput);\n\n  if (!parsed.ok) {\n    return {\n      json: {\n        ...previousData,\n        supervisor_valid: false,\n        supervisor_raw_output: rawOutput,\n        supervisor_decision: {\n          approved: false,\n          supervisor_rating: 0,\n          reason: `Supervisor Agent retornou JSON inválido: ${parsed.error}`,\n          suggested_action: \"manual_review\"\n        }\n      }\n    };\n  }\n\n  const decision = parsed.data;\n  const errors = [];\n\n  if (typeof decision.approved !== \"boolean\") {\n    errors.push(\"approved deve ser boolean.\");\n  }\n\n  if (Number.isNaN(Number(decision.supervisor_rating))) {\n    errors.push(\"supervisor_rating inválido.\");\n  }\n\n  if (!decision.reason) {\n    errors.push(\"reason ausente.\");\n  }\n\n  const allowedActions = [\"approve\", \"downgrade_rating\", \"manual_review\"];\n\n  if (!allowedActions.includes(decision.suggested_action)) {\n    errors.push(\"suggested_action inválido.\");\n  }\n\n  return {\n    json: {\n      ...previousData,\n      supervisor_valid: errors.length === 0,\n      supervisor_raw_output: rawOutput,\n      supervisor_decision: decision,\n      supervisor_errors: errors\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4368,
+        -16
+      ],
+      "id": "5d45f617-03ef-4ee9-8fc3-edf766a56ef2",
+      "name": "Validate Supervisor Output"
+    },
+    {
+      "parameters": {
+        "content": "IA Technician Allocation Agent ",
+        "height": 400,
+        "width": 592,
+        "color": 6
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3008,
+        -160
+      ],
+      "id": "78aaef15-8372-467e-b283-840f265c6887",
+      "name": "Sticky Note5"
+    },
+    {
+      "parameters": {
+        "content": "IA Supervisor",
+        "height": 400,
+        "width": 688,
+        "color": 6
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3888,
+        -160
+      ],
+      "id": "13b69c7a-0818-43e2-8f1b-4d13b9e6d5f8",
+      "name": "Sticky Note6"
+    },
+    {
+      "parameters": {
+        "content": "Final response",
+        "height": 400,
+        "width": 752,
+        "color": 5
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        5808,
+        -160
+      ],
+      "id": "02f4dc75-c72c-41e0-8cf2-1c8fcc262adb",
+      "name": "Sticky Note7"
+    },
+    {
+      "parameters": {
+        "jsCode": "function isCriticalOrHighValue(demand) {\n  const taskComplexity = String(demand.task_complexity || \"\").toLowerCase();\n  const transactionValue = Number(demand.transaction_value || 0);\n\n  return taskComplexity === \"critical\" || transactionValue > 4000;\n}\n\nfunction getResourceType(resource) {\n  return String(resource?.metadata?.resource_type || \"unknown\").toLowerCase();\n}\n\nreturn items.map(item => {\n  const data = item.json;\n\n  const demand = data.demand || {};\n  const aiDecision = data.ai_decision;\n  const selectedResource = data.selected_resource;\n  const aiValid = data.ai_valid === true;\n\n  let approved = true;\n  let suggestedAction = \"approve\";\n  let reason = \"Decisão aprovada por revisão determinística.\";\n  let supervisorRating = aiDecision ? Number(aiDecision.rating) : 0;\n\n  if (!aiValid) {\n    approved = false;\n    suggestedAction = \"manual_review\";\n    reason = \"Decisão da IA inválida ou fora do contrato esperado.\";\n    supervisorRating = 0;\n  }\n\n  if (!selectedResource) {\n    approved = false;\n    suggestedAction = \"manual_review\";\n    reason = \"Recurso selecionado não encontrado na lista de elegíveis.\";\n    supervisorRating = 0;\n  }\n\n  if (aiDecision && Number(aiDecision.rating) < 75) {\n    approved = false;\n    suggestedAction = \"manual_review\";\n    reason = \"Rating abaixo do limite mínimo para aprovação automática.\";\n    supervisorRating = Number(aiDecision.rating);\n  }\n\n  const resourceType = getResourceType(selectedResource);\n\n  if (\n    selectedResource &&\n    isCriticalOrHighValue(demand) &&\n    [\"ai_agent\", \"bot\", \"automation\"].includes(resourceType)\n  ) {\n    approved = false;\n    suggestedAction = \"manual_review\";\n    reason =\n      \"Demandas críticas ou de alto valor não devem ser atribuídas automaticamente a bots ou agentes de IA.\";\n    supervisorRating = Math.min(supervisorRating, 60);\n  }\n\n  return {\n    json: {\n      ...data,\n\n      supervisor_valid: true,\n      supervisor_raw_output: null,\n\n      supervisor_decision: {\n        approved,\n        supervisor_rating: supervisorRating,\n        reason,\n        suggested_action: suggestedAction\n      },\n\n      supervisor_errors: []\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4160,
+        -528
+      ],
+      "id": "34ebdfb3-19a4-4ca0-8eac-a18250e1942a",
+      "name": "Supervisor Deterministic Review"
+    },
+    {
+      "parameters": {
+        "content": "Alternativa caso IA Supervisor falhe por limite de tokens da conta (mais recomendado para testes)",
+        "height": 400,
+        "width": 688,
+        "color": 3
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3888,
+        -656
+      ],
+      "id": "63ac1722-3c3a-4aa9-ab37-4a84828e1f25",
+      "name": "Sticky Note8"
+    },
+    {
+      "parameters": {
+        "jsCode": "return items.map(item => {\n  const data = item.json;\n\n  const criticInput = {\n    task: \"Critically review the resource allocation decision before final response.\",\n\n    demand: data.demand,\n\n    task_classification: data.task_classification,\n\n    selected_resource: data.selected_resource\n      ? {\n          id: data.selected_resource.id,\n          name: data.selected_resource.name,\n          tier_level: data.selected_resource.tier_level,\n          seniority: data.selected_resource.seniority,\n          resource_type: data.selected_resource.metadata?.resource_type || \"unknown\",\n          domain_expertise: data.selected_resource.domain_expertise || [],\n          supported_task_complexities: data.selected_resource.supported_task_complexities || [],\n          skills: data.selected_resource.skills || [],\n          tags: data.selected_resource.tags || [],\n          throughput_rate: data.selected_resource.throughput_rate,\n          current_backlog: data.selected_resource.current_backlog,\n          score_base: data.selected_resource.score_base,\n          score_components: data.selected_resource.score_components,\n          score_reason: data.selected_resource.score_reason\n        }\n      : null,\n\n    eligible_resources: (data.eligible_resources || []).map(resource => ({\n      id: resource.id,\n      name: resource.name,\n      tier_level: resource.tier_level,\n      seniority: resource.seniority,\n      resource_type: resource.metadata?.resource_type || \"unknown\",\n      domain_expertise: resource.domain_expertise || [],\n      supported_task_complexities: resource.supported_task_complexities || [],\n      skills: resource.skills || [],\n      tags: resource.tags || [],\n      throughput_rate: resource.throughput_rate,\n      current_backlog: resource.current_backlog,\n      score_base: resource.score_base,\n      score_components: resource.score_components\n    })),\n\n    rag_context: data.rag_context || [],\n\n    ai_decision: data.ai_decision,\n\n    supervisor_decision: data.supervisor_decision || null,\n\n    review_context: {\n      ai_valid: data.ai_valid,\n      validation_errors: data.validation_errors || [],\n      supervisor_valid: data.supervisor_valid,\n      supervisor_errors: data.supervisor_errors || []\n    },\n\n    critic_criteria: [\n      \"Is the selected resource really the best option among eligible resources?\",\n      \"Is there another resource with better score, lower backlog or lower risk?\",\n      \"Does the justification ignore relevant score or RAG information?\",\n      \"Is the rating too high for the decision confidence?\",\n      \"Does the decision waste senior capacity unnecessarily?\",\n      \"Is the selected resource_type appropriate for this demand?\",\n      \"Was an AI agent, bot or automation selected for critical/high value work?\",\n      \"Is a human, squad or governance committee more appropriate?\",\n      \"Should the allocation go to manual review?\"\n    ],\n\n    required_response_format: {\n      critic_approved: \"boolean\",\n      critic_rating: \"number from 0 to 100\",\n      found_issues: [\"string\"],\n      recommendation: \"approve | downgrade_rating | manual_review\",\n      reason: \"string\"\n    }\n  };\n\n  const prompt = `\nYou are the Critic Agent.\n\nYour function is to challenge the allocation decision before the final response.\n\nYou must look for flaws, inconsistencies, operational risks, score contradictions, inappropriate resource type usage and possible better alternatives.\n\nImportant rules:\n- Do not invent resources.\n- Do not select resources outside eligible_resources.\n- Do not rewrite the whole allocation without a clear reason.\n- Be critical but objective.\n- Critical or high value demands should not be assigned to bots or AI agents unless explicitly supported by RAG context.\n- Low value standard demands should not consume senior resources when a qualified lower-tier resource is available.\n- Return only valid JSON.\n- Do not use markdown.\n- Do not include text before or after the JSON.\n\nData for criticism:\n${JSON.stringify(criticInput, null, 2)}\n`.trim();\n\n  return {\n    json: {\n      ...data,\n      critic_prompt: prompt\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4912,
+        -16
+      ],
+      "id": "7d2e5bd7-457d-4718-affd-dd7b192fec3f",
+      "name": "Prepare Critic Input"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.critic_prompt }}",
+        "options": {
+          "systemMessage": "You are the Critic Agent.\n\nYour function is to critically review the allocation decision before the final response.\n\nYou must identify flaws, inconsistencies, risks, score contradictions, rating inflation, inappropriate resource type usage or better eligible alternatives.\n\nA resource can be a human, AI agent, squad, queue or governance committee.\n\nRequired JSON output:\n\n{\n  \"critic_approved\": true,\n  \"critic_rating\": 0,\n  \"found_issues\": [],\n  \"recommendation\": \"approve | downgrade_rating | manual_review\",\n  \"reason\": \"string\"\n}\n\nRules:\n- Return only valid JSON.\n- Do not use markdown.\n- Do not invent resources.\n- Do not select resources outside eligible_resources.\n- Use manual_review when the decision is risky, inconsistent or insufficiently justified.\n- Use manual_review when a bot/AI agent is selected for a critical or high value demand without explicit RAG support.\n- Use downgrade_rating when the choice is valid but confidence is too high."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        5088,
+        -16
+      ],
+      "id": "16b2b741-d42c-469e-abcb-d1b791d00378",
+      "name": "Critic Agent",
+      "retryOnFail": true,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-2.5-flash",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.1,
+      "position": [
+        4928,
+        144
+      ],
+      "id": "d515e7d8-3f70-4fe1-ac0c-446c49358d53",
+      "name": "Google Gemini Chat Model2",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "nMt8A8Watg2Gk1wK",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "function cleanJsonBlock(text) {\n  return String(text || \"\")\n    .replace(/```json/gi, \"\")\n    .replace(/```/g, \"\")\n    .trim();\n}\n\nfunction safeParse(text) {\n  try {\n    return {\n      ok: true,\n      data: JSON.parse(cleanJsonBlock(text))\n    };\n  } catch (error) {\n    return {\n      ok: false,\n      error: error.message\n    };\n  }\n}\n\nreturn items.map(item => {\n  const current = item.json;\n  const previousData = $(\"Prepare Critic Input\").first().json;\n\n  const rawOutput =\n    current.output ||\n    current.text ||\n    current.response ||\n    \"\";\n\n  const parsed = safeParse(rawOutput);\n\n  if (!parsed.ok) {\n    return {\n      json: {\n        ...previousData,\n\n        critic_valid: false,\n        critic_raw_output: rawOutput,\n\n        critic_decision: {\n          critic_approved: false,\n          critic_rating: 0,\n          found_issues: [\n            `Critic Agent retornou JSON inválido: ${parsed.error}`\n          ],\n          recommendation: \"manual_review\",\n          reason: \"A crítica não pôde ser validada.\"\n        },\n\n        critic_errors: [parsed.error]\n      }\n    };\n  }\n\n  const decision = parsed.data;\n  const errors = [];\n\n  if (typeof decision.critic_approved !== \"boolean\") {\n    errors.push(\"critic_approved deve ser boolean.\");\n  }\n\n  if (\n    decision.critic_rating === undefined ||\n    decision.critic_rating === null ||\n    Number.isNaN(Number(decision.critic_rating))\n  ) {\n    errors.push(\"critic_rating inválido.\");\n  }\n\n  const criticRating = Number(decision.critic_rating);\n\n  if (!Number.isNaN(criticRating) && (criticRating < 0 || criticRating > 100)) {\n    errors.push(\"critic_rating deve estar entre 0 e 100.\");\n  }\n\n  if (!Array.isArray(decision.found_issues)) {\n    errors.push(\"found_issues deve ser array.\");\n  }\n\n  const allowedRecommendations = [\n    \"approve\",\n    \"downgrade_rating\",\n    \"manual_review\"\n  ];\n\n  if (!allowedRecommendations.includes(decision.recommendation)) {\n    errors.push(\"recommendation inválida.\");\n  }\n\n  if (!decision.reason) {\n    errors.push(\"reason ausente.\");\n  }\n\n  const criticValid = errors.length === 0;\n\n  return {\n    json: {\n      ...previousData,\n\n      critic_valid: criticValid,\n      critic_raw_output: rawOutput,\n      critic_decision: decision,\n      critic_errors: errors\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5392,
+        -16
+      ],
+      "id": "1bae7ceb-5a98-4a5c-a1ae-67f7bf94bc21",
+      "name": "Validate Critic Output"
+    },
+    {
+      "parameters": {
+        "content": "IA Critic",
+        "height": 400,
+        "width": 688,
+        "color": 6
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        4848,
+        -160
+      ],
+      "id": "ee52bdb4-30e7-4c16-a6a3-427b0ff787c9",
+      "name": "Sticky Note9"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-5-mini"
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        3120,
+        304
+      ],
+      "id": "3b2031f8-9064-4198-8be9-894e6046d763",
+      "name": "OpenAI Chat Model",
+      "credentials": {
+        "openAiApi": {
+          "id": "xmL1KXFxiGRyPH66",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-2.5-flash",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.1,
+      "position": [
+        3872,
+        128
+      ],
+      "id": "fae89ffc-dc3c-4f4b-aa6a-2b05918ca3e2",
+      "name": "Google Gemini Chat Model1",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "nMt8A8Watg2Gk1wK",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-5-mini"
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        4032,
+        224
+      ],
+      "id": "c58b5c1d-0b42-4018-a0d5-68235874b4c9",
+      "name": "OpenAI Chat Model1",
+      "credentials": {
+        "openAiApi": {
+          "id": "xmL1KXFxiGRyPH66",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-5-mini"
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        5072,
+        304
+      ],
+      "id": "f097e492-ff03-4637-b30b-bb367469347d",
+      "name": "OpenAI Chat Model2",
+      "credentials": {
+        "openAiApi": {
+          "id": "xmL1KXFxiGRyPH66",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.ai_prompt_payload }}",
+        "options": {
+          "systemMessage": "You are the Operational Resource Allocation Agent.\n\nYour responsibility is to select the best resource for an operational demand.\n\nA resource can be a human, AI agent, squad, queue or governance committee.\n\nYou must make the decision only from the eligible_resources list provided in the prompt.\n\nDecision rules:\n1. Select exactly one resource.\n2. Never invent resource IDs or names.\n3. Never select a resource outside eligible_resources.\n4. Use score_base as the primary ranking signal.\n5. Consider capacity, risk, alignment, backlog, throughput and RAG context.\n6. Consider domain_expertise, supported_task_complexities, skills, tags and resource_type.\n7. Prefer the highest score unless there is a clear and explainable operational reason not to.\n8. Do not assign critical or high value demands to AI agents or bots unless the RAG context explicitly supports it.\n9. Do not assign low value standard tasks to senior resources when a qualified lower-tier resource has similar score and good capacity.\n10. Do not change demand data.\n11. Return only valid JSON.\n12. Do not use markdown.\n\nRequired JSON output:\n\n{\n  \"resource_id\": \"string\",\n  \"resource_name\": \"string\",\n  \"justification\": \"string\",\n  \"rating\": 0,\n  \"identified_risks\": [],\n  \"alternatives\": [\n    {\n      \"resource_id\": \"string\",\n      \"resource_name\": \"string\",\n      \"reason\": \"string\"\n    }\n  ]\n}\n\nRating calibration:\n90-100: excellent decision, very low risk\n75-89: good decision, safe for automatic approval\n60-74: acceptable, should be reviewed manually\n0-59: unsafe or insufficient confidence"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        3120,
+        -16
+      ],
+      "id": "fb055ef1-74ac-40df-bc5f-bb4da512aea1",
+      "name": "Operational Resource Allocation Agent",
+      "retryOnFail": true,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "function normalize(value) {\n  return String(value || \"\")\n    .trim()\n    .toUpperCase()\n    .normalize(\"NFD\")\n    .replace(/[\\u0300-\\u036f]/g, \"\");\n}\n\nfunction findMatches(textList, keywords) {\n  const matches = [];\n\n  for (const text of textList) {\n    const normalizedText = normalize(text);\n\n    for (const keyword of keywords) {\n      const normalizedKeyword = normalize(keyword);\n\n      if (normalizedText.includes(normalizedKeyword)) {\n        matches.push({\n          text,\n          keyword\n        });\n      }\n    }\n  }\n\n  return matches;\n}\n\nreturn items.map(item => {\n  const data = item.json;\n\n  if (!data.valid) {\n    return item;\n  }\n\n  const demand = data.demand || {};\n\n  const scopeDetails = demand.scope_details || [];\n  const indicators = demand.indicators || [];\n\n  const classificationSource = [\n    ...scopeDetails,\n    ...indicators\n  ];\n\n  const criticalKeywords = [\n    \"CRITICO\",\n    \"CRITICAL\",\n    \"CORE\",\n    \"SISTEMA PRINCIPAL\",\n    \"BANCO DE DADOS\",\n    \"BD\",\n    \"DATABASE\",\n    \"SEGURANCA\",\n    \"SECURITY\",\n    \"ALTO VALOR\",\n    \"HIGH VALUE\",\n    \"INFRAESTRUTURA\",\n    \"INFRASTRUCTURE\",\n    \"FALHA GERAL\",\n    \"GENERAL FAILURE\",\n\n    \"KUBERNETES\",\n    \"K8S\",\n    \"CLUSTER\",\n    \"NODE FAILURE\",\n    \"PRODUCTION\",\n    \"PROD\",\n    \"HIGH AVAILABILITY\",\n    \"SERVICE UNAVAILABLE\",\n    \"CPU SATURATION\",\n    \"OUTAGE\",\n    \"DOWNTIME\",\n    \"INCIDENT\",\n    \"FAILURE\",\n    \"LATENCY\",\n    \"UNAVAILABLE\",\n    \"SATURATION\",\n    \"TIMEOUT\"\n  ];\n\n  const mediumKeywords = [\n    \"INTERFACE\",\n    \"MIGRACAO\",\n    \"MIGRATION\",\n    \"ROTINA\",\n    \"ROUTINE\",\n    \"INTEGRACAO\",\n    \"INTEGRATION\",\n    \"ATUALIZACAO\",\n    \"UPDATE\",\n    \"API\",\n    \"WEBHOOK\",\n    \"WORKFLOW\",\n    \"PERFORMANCE\",\n    \"SLOW QUERY\"\n  ];\n\n  const criticalMatches = findMatches(classificationSource, criticalKeywords);\n  const mediumMatches = findMatches(classificationSource, mediumKeywords);\n\n  let taskComplexity = \"Standard\";\n  let classificationReason =\n    \"Nenhum indicador crítico ou intermediário identificado em scope_details ou operational_indicators. Classificado como Standard.\";\n\n  if (criticalMatches.length > 0) {\n    taskComplexity = \"Critical\";\n    classificationReason =\n      \"Indicador crítico identificado em scope_details ou operational_indicators. Aplicada precedência: Critical > Medium > Standard.\";\n  } else if (mediumMatches.length > 0) {\n    taskComplexity = \"Medium\";\n    classificationReason =\n      \"Indicador de média complexidade identificado em scope_details ou operational_indicators sem dependências críticas associadas.\";\n  }\n\n  return {\n    json: {\n      ...data,\n\n      demand: {\n        ...demand,\n        task_complexity: taskComplexity\n      },\n\n      task_classification: {\n        task_complexity: taskComplexity,\n        reason: classificationReason,\n        source_field: \"demand.scope_details + demand.indicators\",\n        rules_applied: {\n          precedence: \"Critical > Medium > Standard\",\n          critical_keywords: criticalKeywords,\n          medium_keywords: mediumKeywords\n        },\n        detected: {\n          critical: criticalMatches.length > 0,\n          medium: mediumMatches.length > 0\n        },\n        matches: {\n          critical: criticalMatches,\n          medium: mediumMatches\n        },\n        operational_context: {\n          used_for_classification: true,\n          indicators\n        }\n      }\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        160,
+        0
+      ],
+      "id": "85fff71a-9aed-4d8c-8e19-f7b17031ed5f",
+      "name": "Classify Task Complexity"
+    },
+    {
+      "parameters": {
+        "jsCode": "const classifiedData = $(\"Classify Task Complexity\").first().json;\n\nfunction toArray(value) {\n  if (Array.isArray(value)) {\n    return value;\n  }\n\n  if (value === undefined || value === null || value === \"\") {\n    return [];\n  }\n\n  return [value];\n}\n\nconst resources = items.map(item => {\n  const resource = item.json;\n\n  return {\n    id: resource.id,\n\n    name: resource.name || resource.nome,\n\n    tier_level: Number(resource.tier_level ?? resource.nivel),\n\n    seniority: resource.seniority || resource.senioridade || null,\n\n    status: resource.status || (resource.ativo === true ? \"active\" : \"inactive\"),\n\n    domain_expertise: toArray(\n      resource.domain_expertise || resource.marca\n    ),\n\n    supported_task_complexities: toArray(\n      resource.supported_task_complexities || resource.task_complexity || resource.tipo_reparo\n    ),\n\n    throughput_rate: Number(\n      resource.throughput_rate ?? resource.produtividade_dia ?? 0\n    ),\n\n    current_backlog: Number(\n      resource.current_backlog ?? resource.fila_atual ?? 0\n    ),\n\n    max_transaction_value:\n      resource.max_transaction_value !== undefined &&\n      resource.max_transaction_value !== null\n        ? Number(resource.max_transaction_value)\n        : resource.restricao_valor_venda_max !== undefined &&\n          resource.restricao_valor_venda_max !== null\n          ? Number(resource.restricao_valor_venda_max)\n          : null,\n\n    availability:\n      resource.availability !== undefined\n        ? resource.availability === true\n        : true,\n\n    active:\n      resource.active !== undefined\n        ? resource.active === true\n        : resource.status\n          ? resource.status === \"active\"\n          : resource.ativo === true,\n\n    skills: toArray(resource.skills),\n\n    tags: toArray(resource.tags),\n\n    metadata: resource.metadata || {}\n  };\n});\n\nreturn [\n  {\n    json: {\n      ...classifiedData,\n      resources,\n      resources_count: resources.length\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        768,
+        0
+      ],
+      "id": "52698a31-3753-44de-b7d5-de6fc7b5b007",
+      "name": "Load Resources"
+    },
+    {
+      "parameters": {
+        "jsCode": "function normalize(value) {\n  return String(value || \"\")\n    .trim()\n    .toLowerCase()\n    .normalize(\"NFD\")\n    .replace(/[\\u0300-\\u036f]/g, \"\");\n}\n\nfunction toArray(value) {\n  if (Array.isArray(value)) {\n    return value;\n  }\n\n  if (value === undefined || value === null || value === \"\") {\n    return [];\n  }\n\n  return [value];\n}\n\nfunction hasCompatibleDomain(demandDomain, resourceDomains) {\n  const demand = normalize(demandDomain);\n  const domains = toArray(resourceDomains).map(normalize);\n\n  if (domains.includes(\"all\") || domains.includes(\"todas\")) {\n    return true;\n  }\n\n  return domains.some(domain =>\n    domain === demand ||\n    domain.includes(demand) ||\n    demand.includes(domain)\n  );\n}\n\nfunction hasCompatibleComplexity(demandComplexity, supportedComplexities) {\n  const demand = normalize(demandComplexity);\n  const supported = toArray(supportedComplexities).map(normalize);\n\n  return supported.includes(demand);\n}\n\nfunction isValueAllowed(transactionValue, resource) {\n  const maxLimit = resource.max_transaction_value;\n\n  if (maxLimit === null || maxLimit === undefined || maxLimit === \"\") {\n    return true;\n  }\n\n  return Number(transactionValue) <= Number(maxLimit);\n}\n\nfunction isResourceAvailable(resource) {\n  return (\n    resource.active === true &&\n    resource.status === \"active\" &&\n    resource.availability === true\n  );\n}\n\nreturn items.map(item => {\n  const data = item.json;\n\n  if (!data.valid) {\n    return item;\n  }\n\n  const demand = data.demand || {};\n  const resources = data.resources || [];\n\n  const eligibleResources = [];\n  const rejectedResources = [];\n\n  for (const resource of resources) {\n    const rejectionReasons = [];\n\n    const complexityCompatible = hasCompatibleComplexity(\n      demand.task_complexity,\n      resource.supported_task_complexities\n    );\n\n    if (!complexityCompatible) {\n      rejectionReasons.push(\n        `Complexidade incompatível: recurso suporta [${toArray(resource.supported_task_complexities).join(\", \")}], demanda exige [${demand.task_complexity}]`\n      );\n    }\n\n    const domainCompatible = hasCompatibleDomain(\n      demand.domain_context,\n      resource.domain_expertise\n    );\n\n    if (!domainCompatible) {\n      rejectionReasons.push(\n        `Domínio incompatível: recurso especialista em [${toArray(resource.domain_expertise).join(\", \")}], demanda é de [${demand.domain_context}]`\n      );\n    }\n\n    const valueAllowed = isValueAllowed(\n      demand.transaction_value,\n      resource\n    );\n\n    if (!valueAllowed) {\n      rejectionReasons.push(\n        `Restrição de valor: limite máximo do recurso é ${resource.max_transaction_value}, demanda possui valor ${demand.transaction_value}`\n      );\n    }\n\n    if (!isResourceAvailable(resource)) {\n      rejectionReasons.push(\"Recurso indisponível, inativo ou sem availability.\");\n    }\n\n    if (rejectionReasons.length === 0) {\n      eligibleResources.push({\n        ...resource,\n        eligibility_reason: [\n          `Compatível com complexidade ${demand.task_complexity}`,\n          `Aderente ao domínio ${demand.domain_context}`,\n          \"Dentro das restrições de valor configuradas\",\n          \"Recurso ativo e disponível\"\n        ]\n      });\n    } else {\n      rejectedResources.push({\n        ...resource,\n        rejection_reasons: rejectionReasons\n      });\n    }\n  }\n\n  return {\n    json: {\n      ...data,\n      eligible_resources: eligibleResources,\n      rejected_resources: rejectedResources,\n      eligible_count: eligibleResources.length,\n      rejected_count: rejectedResources.length,\n      eligibility_summary: {\n        task_complexity: demand.task_complexity,\n        domain_context: demand.domain_context,\n        transaction_value: demand.transaction_value,\n        total_resources: resources.length,\n        eligible_count: eligibleResources.length,\n        rejected_count: rejectedResources.length\n      }\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        976,
+        0
+      ],
+      "id": "b256d8ca-1481-4728-a3d7-86ca11765ae0",
+      "name": "Filter Eligible Resources"
+    },
+    {
+      "parameters": {
+        "jsCode": "function generateId() {\n  return `alloc_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;\n}\n\nreturn items.map(item => {\n  const data = item.json;\n  const demand = data.demand || {};\n  const classification = data.task_classification || {};\n\n  return {\n    json: {\n      status: \"no_eligible_resource\",\n\n      allocation_id: generateId(),\n      decision_timestamp: new Date().toISOString(),\n      workflow_version: data.workflow_version || \"1.0\",\n      decision_source: \"deterministic_rules\",\n\n      uid: demand.uid || null,\n      model_identifier: demand.model_identifier || null,\n      domain_context: demand.domain_context || null,\n      task_complexity:\n        demand.task_complexity ||\n        classification.task_complexity ||\n        null,\n\n      allocation: {\n        resource_id: null,\n        resource_name: null,\n        justification:\n          \"Nenhum recurso elegível encontrado para os critérios de domínio, complexidade, status ativo e restrição de valor.\",\n        rating: 0,\n        auto_approved: false\n      },\n\n      eligibility_summary: data.eligibility_summary || null,\n      rejected_resources: data.rejected_resources || []\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2576,
+        544
+      ],
+      "id": "92024cb6-ee54-40e8-9602-a3bc24852465",
+      "name": "Build No Eligible Resource Response"
+    },
+    {
+      "parameters": {
+        "jsCode": "function clamp(value) {\n  return Math.max(0, Math.min(100, Math.round(value)));\n}\n\nfunction normalize(value) {\n  return String(value || \"\")\n    .trim()\n    .toLowerCase()\n    .normalize(\"NFD\")\n    .replace(/[\\u0300-\\u036f]/g, \"\");\n}\n\nfunction toArray(value) {\n  if (Array.isArray(value)) {\n    return value;\n  }\n\n  if (value === undefined || value === null || value === \"\") {\n    return [];\n  }\n\n  return [value];\n}\n\nfunction calculateCapacityScore(resource) {\n  const throughput = Number(resource.throughput_rate || 0);\n  const backlog = Number(resource.current_backlog || 0);\n\n  let score = 50;\n\n  score += throughput * 4;\n  score -= backlog * 5;\n\n  if (backlog === 0) score += 10;\n  if (backlog <= 2) score += 6;\n  if (backlog >= 6) score -= 12;\n\n  return clamp(score);\n}\n\nfunction calculateRiskScore(resource, demand) {\n  const tierLevel = Number(resource.tier_level || 0);\n  const transactionValue = Number(demand.transaction_value || 0);\n\n  let score = 70;\n\n  if (transactionValue <= 2000) {\n    if (tierLevel === 1) score += 15;\n    if (tierLevel === 2) score += 8;\n    if (tierLevel === 3) score += 2;\n  }\n\n  if (transactionValue > 2000 && transactionValue <= 4000) {\n    if (tierLevel === 1) score -= 30;\n    if (tierLevel === 2) score += 15;\n    if (tierLevel === 3) score += 8;\n  }\n\n  if (transactionValue > 4000) {\n    if (tierLevel === 1) score -= 50;\n    if (tierLevel === 2) score -= 30;\n    if (tierLevel === 3) score += 20;\n  }\n\n  return clamp(score);\n}\n\nfunction calculateAlignmentScore(resource, demand) {\n  let score = 60;\n\n  const demandComplexity = normalize(demand.task_complexity);\n  const supportedComplexities = toArray(resource.supported_task_complexities).map(normalize);\n\n  if (supportedComplexities.includes(demandComplexity)) {\n    score += 15;\n  }\n\n  const demandDomain = normalize(demand.domain_context);\n  const domains = toArray(resource.domain_expertise).map(normalize);\n\n  if (domains.includes(\"all\") || domains.includes(\"todas\")) {\n    score += 12;\n  }\n\n  const domainMatch = domains.some(domain =>\n    domain === demandDomain ||\n    domain.includes(demandDomain) ||\n    demandDomain.includes(domain)\n  );\n\n  if (domainMatch) {\n    score += 18;\n  }\n\n  const skills = toArray(resource.skills).map(normalize);\n  const scopeDetails = toArray(demand.scope_details).map(normalize);\n\n  const skillMatches = skills.filter(skill =>\n    scopeDetails.some(scope =>\n      scope.includes(skill) || skill.includes(scope)\n    )\n  );\n\n  if (skillMatches.length > 0) {\n    score += Math.min(10, skillMatches.length * 3);\n  }\n\n  return clamp(score);\n}\n\nfunction calculateFinalScore(scores) {\n  const finalScore =\n    scores.capacity_score * 0.4 +\n    scores.risk_score * 0.35 +\n    scores.alignment_score * 0.25;\n\n  return clamp(finalScore);\n}\n\nreturn items.map(item => {\n  const data = item.json;\n  const demand = data.demand || {};\n\n  const scoredResources = (data.eligible_resources || [])\n    .map(resource => {\n      const capacity_score = calculateCapacityScore(resource);\n      const risk_score = calculateRiskScore(resource, demand);\n      const alignment_score = calculateAlignmentScore(resource, demand);\n\n      const score_final = calculateFinalScore({\n        capacity_score,\n        risk_score,\n        alignment_score\n      });\n\n      return {\n        ...resource,\n\n        score_base: score_final,\n\n        score_components: {\n          capacity_score,\n          risk_score,\n          alignment_score,\n          score_final\n        },\n\n        score_reason: [\n          `Score de capacidade: ${capacity_score}. Throughput=${resource.throughput_rate}, backlog=${resource.current_backlog}.`,\n          `Score de risco: ${risk_score}. Tier=${resource.tier_level}, valor=${demand.transaction_value}.`,\n          `Score de alinhamento: ${alignment_score}. Domínios=[${toArray(resource.domain_expertise).join(\", \")}], complexidades=[${toArray(resource.supported_task_complexities).join(\", \")}].`,\n          `Score final composto: ${score_final}. Fórmula: capacidade 40%, risco 35%, alinhamento 25%.`\n        ]\n      };\n    })\n    .sort((a, b) => b.score_base - a.score_base);\n\n  return {\n    json: {\n      ...data,\n\n      eligible_resources: scoredResources,\n      eligible_count: scoredResources.length,\n\n      decision_context: {\n        goal: \"Selecionar o melhor recurso elegível para uma demanda operacional, equilibrando capacidade, risco e alinhamento técnico.\",\n        criteria: [\n          \"aderência ao domínio\",\n          \"compatibilidade de complexidade\",\n          \"throughput operacional\",\n          \"backlog atual\",\n          \"risco financeiro ou operacional\",\n          \"nível de senioridade\",\n          \"balanceamento de carga\",\n          \"habilidades relacionadas ao escopo da demanda\"\n        ],\n        score_methodology: {\n          capacity_score: \"Mede a capacidade operacional combinando throughput e backlog.\",\n          risk_score: \"Avalia se o nível do recurso é adequado ao impacto financeiro ou operacional da demanda.\",\n          alignment_score: \"Mede aderência entre domínio, complexidade e habilidades do recurso.\",\n          score_final: \"Média ponderada: capacidade 40%, risco 35%, alinhamento 25%.\"\n        },\n        approval_rule: \"auto_approved será true quando o rating final for maior ou igual a 75 e não houver recomendação de revisão manual.\"\n      }\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        -16
+      ],
+      "id": "0c7a9d28-65f7-4f9c-97a6-3b3f3b8c5ae8",
+      "name": "Calculate Compound Score"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "521f5eae-7ee5-4d40-8220-250b3addccb2",
+              "leftValue": "={{ Number($json.eligible_count) }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1200,
+        0
+      ],
+      "id": "73d0bb79-4a38-4ec3-9466-1332c4f1600a",
+      "name": "Has Eligible Resources?"
+    }
+  ],
+  "pinData": {
+    "Webhook": [
+      {
+        "json": {
+          "uid": "req_0001",
+          "model_identifier": "production-kubernetes-cluster",
+          "domain_context": "infrastructure",
+          "cost_basis": 1200,
+          "transaction_value": 6500,
+          "task_scope": "KUBERNETES|HIGH AVAILABILITY|NODE FAILURE|PRODUCTION",
+          "operational_indicators": "LATENCY|SERVICE UNAVAILABLE|CPU SATURATION",
+          "data_hora": "2026-07-01T20:30:00Z"
+        }
+      }
+    ]
+  },
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate & Normalize Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find documents": {
+      "main": [
+        [
+          {
+            "node": "Load Resources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "13. Build Final Response": {
+      "main": [
+        [
+          {
+            "node": "Prepare Allocation History",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate & Normalize Input": {
+      "main": [
+        [
+          {
+            "node": "Classify Task Complexity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        []
+      ]
+    },
+    "Prepare Agent Input": {
+      "main": [
+        [
+          {
+            "node": "Operational Resource Allocation Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate AI Output": {
+      "main": [
+        [
+          {
+            "node": "Prepare Supervisor Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "allocation_history": {
+      "main": [
+        [
+          {
+            "node": "Return Final Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Knowledge Base": {
+      "main": [
+        [
+          {
+            "node": "Merge RAG Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge RAG Context": {
+      "main": [
+        [
+          {
+            "node": "Prepare Agent Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Allocation History": {
+      "main": [
+        [
+          {
+            "node": "allocation_history",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Return Final Response": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build RAG Query": {
+      "main": [
+        [
+          {
+            "node": "Search Knowledge Base",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Supervisor Input": {
+      "main": [
+        [
+          {
+            "node": "Supervisor Deterministic Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supervisor Agent": {
+      "main": [
+        [
+          {
+            "node": "Validate Supervisor Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Supervisor Output": {
+      "main": [
+        [
+          {
+            "node": "Prepare Critic Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Critic Input": {
+      "main": [
+        [
+          {
+            "node": "Critic Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Critic Agent": {
+      "main": [
+        [
+          {
+            "node": "Validate Critic Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model2": {
+      "ai_languageModel": [
+        []
+      ]
+    },
+    "Validate Critic Output": {
+      "main": [
+        [
+          {
+            "node": "13. Build Final Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supervisor Deterministic Review": {
+      "main": [
+        [
+          {
+            "node": "Prepare Critic Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Operational Resource Allocation Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model1": {
+      "ai_languageModel": [
+        []
+      ]
+    },
+    "OpenAI Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Supervisor Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model2": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Critic Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Operational Resource Allocation Agent": {
+      "main": [
+        [
+          {
+            "node": "Validate AI Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Task Complexity": {
+      "main": [
+        [
+          {
+            "node": "Find documents",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Resources": {
+      "main": [
+        [
+          {
+            "node": "Filter Eligible Resources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Eligible Resources": {
+      "main": [
+        [
+          {
+            "node": "Has Eligible Resources?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build No Eligible Resource Response": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Compound Score": {
+      "main": [
+        [
+          {
+            "node": "Build RAG Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Eligible Resources?": {
+      "main": [
+        [
+          {
+            "node": "Calculate Compound Score",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build No Eligible Resource Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "3de7553f-bfb1-46c0-a6ee-568b4f4e847e",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "784bb699faa09e39bf4672e125a139612f509add676f25ad3b8f039e069012fa"
+  },
+  "nodeGroups": [],
+  "id": "44AKeUUucRhQI2pu",
+  "tags": []
+}

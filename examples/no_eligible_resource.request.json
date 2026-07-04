@@ -1,0 +1,10 @@
+{
+  "uid": "req_0004",
+  "model_identifier": "legacy-mainframe",
+  "domain_context": "legal",
+  "cost_basis": 2000,
+  "transaction_value": 15000,
+  "task_scope": "LEGAL CONTRACT REVIEW|REGULATORY APPROVAL",
+  "operational_indicators": "COMPLIANCE RISK",
+  "data_hora": "2026-07-01T20:30:00Z"
+}

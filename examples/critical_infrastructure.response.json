@@ -1,0 +1,36 @@
+{
+  "status": "success",
+  "allocation_id": "alloc_xxxxxxxxx",
+  "decision_source": "ai+rag+supervisor+critic",
+  "uid": "req_0001",
+  "model_identifier": "production-kubernetes-cluster",
+  "domain_context": "infrastructure",
+  "task_complexity": "Critical",
+  "allocation": {
+    "resource_id": "res_004",
+    "resource_name": "Infrastructure Engineer",
+    "resource_type": "human",
+    "tier_level": 3,
+    "seniority": "senior",
+    "score_base": 87,
+    "rating": 85,
+    "auto_approved": true,
+    "requires_manual_review": false
+  },
+  "governance": {
+    "identified_risks": [
+      "Backlog > 0 may slightly delay response.",
+      "Single human resource may become a bottleneck if the incident expands."
+    ],
+    "alternatives": [
+      {
+        "resource_id": "res_038",
+        "resource_name": "Critical Incident Squad"
+      },
+      {
+        "resource_id": "res_040",
+        "resource_name": "Manual Review Board"
+      }
+    ]
+  }
+}

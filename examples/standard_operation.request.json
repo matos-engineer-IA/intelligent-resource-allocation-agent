@@ -1,0 +1,10 @@
+{
+  "uid": "req_0003",
+  "model_identifier": "customer-portal",
+  "domain_context": "operations",
+  "cost_basis": 100,
+  "transaction_value": 600,
+  "task_scope": "DOCUMENTATION|TICKET|STANDARD",
+  "operational_indicators": "USER REQUEST",
+  "data_hora": "2026-07-01T20:30:00Z"
+}

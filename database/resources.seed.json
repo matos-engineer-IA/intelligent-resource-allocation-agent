@@ -1,0 +1,96 @@
+[
+  {
+    "id": "res_001",
+    "name": "Junior Operations Analyst",
+    "tier_level": 1,
+    "seniority": "junior",
+    "status": "active",
+    "domain_expertise": ["operations"],
+    "supported_task_complexities": ["Standard"],
+    "throughput_rate": 10,
+    "current_backlog": 3,
+    "availability": true,
+    "skills": [
+      "documentation",
+      "customer_support"
+    ],
+    "tags": [
+      "operations",
+      "tier_1"
+    ],
+    "metadata": {
+      "resource_type": "human"
+    }
+  },
+
+  {
+    "id": "res_002",
+    "name": "Automation Bot",
+    "tier_level": 1,
+    "seniority": "automation",
+    "status": "active",
+    "domain_expertise": ["operations"],
+    "supported_task_complexities": ["Standard"],
+    "throughput_rate": 100,
+    "current_backlog": 0,
+    "availability": true,
+    "skills": [
+      "automation",
+      "documentation"
+    ],
+    "tags": [
+      "bot"
+    ],
+    "metadata": {
+      "resource_type": "bot"
+    }
+  },
+
+  {
+    "id": "res_003",
+    "name": "Cloud Engineer",
+    "tier_level": 2,
+    "seniority": "mid",
+    "status": "active",
+    "domain_expertise": [
+      "cloud"
+    ],
+    "supported_task_complexities": [
+      "Medium",
+      "Critical"
+    ],
+    "throughput_rate": 7,
+    "current_backlog": 1,
+    "availability": true,
+    "skills": [
+      "aws",
+      "azure",
+      "network"
+    ],
+    "tags": [
+      "cloud"
+    ],
+    "metadata": {
+      "resource_type": "human"
+    }
+  },
+
+  {
+    "id": "res_004",
+    "name": "Infrastructure Engineer",
+    "..." : "..."
+  },
+
+  {
+    "id": "res_038",
+    "name": "Critical Incident Squad",
+    "..." : "..."
+  },
+
+  {
+    "id": "res_040",
+    "name": "Manual Review Board",
+    "..." : "..."
+    
+  }
+]

@@ -1,0 +1,10 @@
+{
+  "uid": "req_0002",
+  "model_identifier": "customer-database",
+  "domain_context": "database",
+  "cost_basis": 800,
+  "transaction_value": 4800,
+  "task_scope": "DATABASE|POSTGRESQL|MIGRATION|PERFORMANCE",
+  "operational_indicators": "SLOW QUERY|HIGH IO",
+  "data_hora": "2026-07-01T20:30:00Z"
+}
